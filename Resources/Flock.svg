@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Flock — three glass birds in formation</title>
+  <defs>
+    <radialGradient id="tile" cx=".5" cy=".43" r=".8">
+      <stop stop-color="#183f59"/><stop offset=".62" stop-color="#0e213a"/><stop offset="1" stop-color="#071126"/>
+    </radialGradient>
+    <linearGradient id="glass" x2=".82" y2="1">
+      <stop stop-color="#effff8"/><stop offset=".44" stop-color="#8de5dc"/><stop offset="1" stop-color="#3e8cc5"/>
+    </linearGradient>
+    <linearGradient id="shade" x2=".88" y2="1">
+      <stop stop-color="#e0fffc" stop-opacity=".54"/><stop offset="1" stop-color="#50acd0" stop-opacity=".12"/>
+    </linearGradient>
+    <path id="bird" d="M0 44C-22 37-38 23-57 8C-86-16-120-29-165-27C-127-6-104 18-83 51C-66 80-46 95-19 92L0 115L19 92C46 95 66 80 83 51C104 18 127-6 165-27C120-29 86-16 57 8C38 23 22 37 0 44Z"/>
+    <path id="facet" d="M0 44C-22 37-38 23-57 8C-86-16-120-29-165-27C-126-15-101 11-83 38C-61 68-32 81 0 70C32 81 61 68 83 38C101 11 126-15 165-27C120-29 86-16 57 8C38 23 22 37 0 44Z"/>
+    <g id="glider">
+      <use href="#bird" fill="#5ac9df" opacity=".24" transform="translate(0 10)"/>
+      <use href="#bird" fill="url(#glass)" stroke="#d7fffc" stroke-width="3.4" stroke-linejoin="round"/>
+      <use href="#facet" fill="url(#shade)"/>
+      <path d="M-142-21C-96-10-69 18-54 32M142-21C96-10 69 18 54 32" fill="none" stroke="#f1ffff" stroke-opacity=".77" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <use href="#glider" transform="translate(326 578) rotate(-9) scale(.8)"/>
+  <use href="#glider" transform="translate(698 578) rotate(9) scale(.8)"/>
+  <use href="#glider" transform="translate(512 371) scale(1.18)"/>
+</svg>

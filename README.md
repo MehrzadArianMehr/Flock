@@ -1,5 +1,7 @@
 # Flock render prototype
 
+<img src="Resources/Flock.svg" width="128" alt="Three glass birds in formation">
+
 A first working Blender frame scheduler for macOS and Windows workers. It can make a separate packed copy of a trusted project using Blender’s **Pack Resources** operation. This prototype does not collect external caches, fonts, or linked dependencies that Blender cannot pack.
 
 ## Render on this Mac
@@ -24,6 +26,8 @@ dist/flock-render render --project packed.blend --output renders --frames 1:24 \
 ```
 
 Each connected worker receives the packed set once per run. Frames are assigned as workers become available; an errored worker is dropped and its frame is rescheduled if another worker is still available. Completed PNGs are checked and published atomically without replacing existing frames. Blender auto-run scripts are disabled. Workers are **not OS-sandboxed** in this prototype: only render scenes from yourself or another trusted author under an ordinary user account.
+
+To resume an interrupted job, rerun the same render command with `--resume`. Flock checks the output directory's job manifest against the scene, Blender version, frame range, and packing mode, then skips valid finished frames. It stops if a frame is incomplete or the directory belongs to a different job.
 
 ### Current scope
 
