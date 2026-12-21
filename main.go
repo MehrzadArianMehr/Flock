@@ -23,6 +23,73 @@ import (
 const maxProject = 32 << 30
 const maxFrame = 1 << 30
 
+type renderIdentity struct {
+	Source  string `json:"source_sha256"`
+	Blender string `json:"blender"`
+	First   int    `json:"first_frame"`
+	Last    int    `json:"last_frame"`
+	Packed  bool   `json:"pack_resources"`
+}
+
+func checkManifest(path string, expected renderIdentity) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 4096 {
+		return false, errors.New("invalid Flock job manifest")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	var actual renderIdentity
+	if err := json.Unmarshal(data, &actual); err != nil {
+		return false, fmt.Errorf("invalid Flock job manifest: %w", err)
+	}
+	if actual != expected {
+		return false, errors.New("output folder belongs to a different render; choose a new folder")
+	}
+	return true, nil
+}
+
+func writeManifest(path string, identity renderIdentity) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".flock-job-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	writeErr := json.NewEncoder(f).Encode(identity)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		return errors.Join(writeErr, closeErr)
+	}
+	return os.Link(f.Name(), path)
+}
+
+func completePNG(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := png.DecodeConfig(f); err != nil {
+		return err
+	}
+	const iend = "\x00\x00\x00\x00IEND\xae\x42\x60\x82"
+	if _, err := f.Seek(-int64(len(iend)), io.SeekEnd); err != nil {
+		return err
+	}
+	tail := make([]byte, len(iend))
+	if _, err := io.ReadFull(f, tail); err != nil || string(tail) != iend {
+		return errors.New("PNG has no complete end marker")
+	}
+	return nil
+}
+
 type header struct {
 	Version string `json:"version,omitempty"`
 	Frame   int    `json:"frame,omitempty"`
@@ -119,13 +186,8 @@ func renderFrame(ctx context.Context, blender, project, work string, frame int) 
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("Blender frame %d: %w\n%s", frame, err, logs.data)
 	}
-	f, err := os.Open(image)
-	if err != nil {
-		return "", fmt.Errorf("Blender did not produce frame %d: %w\n%s", frame, err, logs.data)
-	}
-	defer f.Close()
-	if _, err := png.DecodeConfig(f); err != nil {
-		return "", fmt.Errorf("invalid PNG from Blender: %w", err)
+	if err := completePNG(image); err != nil {
+		return "", fmt.Errorf("Blender did not produce a valid PNG for frame %d: %w\n%s", frame, err, logs.data)
 	}
 	return image, nil
 }
@@ -295,13 +357,7 @@ func (w *worker) frame(frame int, output string) error {
 	if err := receive(w.out, path, reply, maxFrame); err != nil {
 		return err
 	}
-	f, err = os.Open(path)
-	if err != nil {
-		return err
-	}
-	_, err = png.DecodeConfig(f)
-	_ = f.Close()
-	if err != nil {
+	if err := completePNG(path); err != nil {
 		return err
 	}
 	// Link is atomic and never replaces a frame from an earlier render.
@@ -380,6 +436,7 @@ func render(ctx context.Context, args []string) error {
 	noLocal := flags.Bool("no-local", false, "don't use the coordinator to render")
 	localWorkers := flags.Int("local-workers", 1, "local renderer processes, up to 4")
 	autoPack := flags.Bool("pack", false, "pack Blender resources into a temporary copy before dispatch")
+	resume := flags.Bool("resume", false, "skip completed frames from the same render")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -397,18 +454,6 @@ func render(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *autoPack {
-		dir, err := os.MkdirTemp("", "flock-dispatch-*")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(dir)
-		packed := filepath.Join(dir, "packed.blend")
-		if err := pack(ctx, []string{"--blender", blender, "--project", *project, "--output", packed}); err != nil {
-			return err
-		}
-		*project = packed
-	}
 	build, err := version(ctx, blender)
 	if err != nil {
 		return err
@@ -423,15 +468,50 @@ func render(ctx context.Context, args []string) error {
 	if err := os.MkdirAll(*output, 0755); err != nil {
 		return err
 	}
+	identity := renderIdentity{Source: digest, Blender: build, First: first, Last: last, Packed: *autoPack}
+	manifest := filepath.Join(*output, ".flock-job.json")
+	recorded, err := checkManifest(manifest, identity)
+	if err != nil {
+		return err
+	}
 	queue := make([]int, 0, last-first+1)
 	for frame := first; frame <= last; frame++ {
 		dest := filepath.Join(*output, fmt.Sprintf("frame_%04d.png", frame))
-		if _, err := os.Lstat(dest); err == nil {
-			return fmt.Errorf("output already exists: %s", dest)
+		if info, err := os.Lstat(dest); err == nil {
+			if !*resume || !recorded {
+				return fmt.Errorf("output already exists: %s", dest)
+			}
+			if !info.Mode().IsRegular() || completePNG(dest) != nil {
+				return fmt.Errorf("cannot resume over an incomplete or non-regular file: %s", dest)
+			}
+			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		queue = append(queue, frame)
+	}
+	if len(queue) == 0 {
+		fmt.Println("All requested frames are already present.")
+		return nil
+	}
+	if *autoPack {
+		dir, err := os.MkdirTemp("", "flock-dispatch-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		packed := filepath.Join(dir, "packed.blend")
+		if err := pack(ctx, []string{"--blender", blender, "--project", *project, "--output", packed}); err != nil {
+			return err
+		}
+		*project = packed
+		size, digest, err = inspect(*project)
+		if err != nil {
+			return err
+		}
+		if size <= 0 || size > maxProject {
+			return errors.New("invalid packed project size")
+		}
 	}
 	var names []string
 	if !*noLocal {
@@ -456,6 +536,11 @@ func render(ctx context.Context, args []string) error {
 		}
 		active = append(active, node)
 		defer node.close()
+	}
+	if len(active) > 0 && !recorded {
+		if err := writeManifest(manifest, identity); err != nil {
+			return fmt.Errorf("could not record the job: %w", err)
+		}
 	}
 	type result struct {
 		worker *worker
