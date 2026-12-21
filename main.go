@@ -1,0 +1,529 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"image/png"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const maxProject = 32 << 30
+const maxFrame = 1 << 30
+
+type header struct {
+	Version string `json:"version,omitempty"`
+	Frame   int    `json:"frame,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Digest  string `json:"sha256,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+func writeHeader(w io.Writer, h header) error { return json.NewEncoder(w).Encode(h) }
+
+func readHeader(r *bufio.Reader) (header, error) {
+	var h header
+	line, err := r.ReadSlice('\n')
+	if err != nil {
+		return h, err
+	}
+	return h, json.Unmarshal(line, &h)
+}
+
+func inspect(path string) (int64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, f)
+	return n, hex.EncodeToString(hash.Sum(nil)), err
+}
+
+func receive(r io.Reader, path string, h header, limit int64) error {
+	if h.Size <= 0 || h.Size > limit || len(h.Digest) != 64 {
+		return errors.New("invalid payload header")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, writeErr := io.CopyN(io.MultiWriter(f, hash), r, h.Size)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil || hex.EncodeToString(hash.Sum(nil)) != h.Digest {
+		_ = os.Remove(path)
+		return errors.New("incomplete or invalid payload")
+	}
+	return nil
+}
+
+func send(w io.Writer, path string, size int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.CopyN(w, f, size)
+	return err
+}
+
+func blenderPath(explicit string) (string, error) {
+	if explicit != "" {
+		return exec.LookPath(explicit)
+	}
+	if value := os.Getenv("FLOCK_BLENDER"); value != "" {
+		return exec.LookPath(value)
+	}
+	if path, err := exec.LookPath("blender"); err == nil {
+		return path, nil
+	}
+	return exec.LookPath("/Applications/Blender.app/Contents/MacOS/Blender")
+}
+
+func version(ctx context.Context, blender string) (string, error) {
+	data, err := exec.CommandContext(ctx, blender, "--version").Output()
+	if err != nil {
+		return "", err
+	}
+	first, _, _ := strings.Cut(string(data), "\n")
+	if !strings.HasPrefix(first, "Blender ") {
+		return "", errors.New("renderer did not report a Blender version")
+	}
+	return strings.TrimSpace(first), nil
+}
+
+func renderFrame(ctx context.Context, blender, project, work string, frame int) (string, error) {
+	if frame < 1 || frame > 999999 {
+		return "", errors.New("frame is outside the supported range")
+	}
+	output := filepath.Join(work, "frame_####")
+	image := filepath.Join(work, fmt.Sprintf("frame_%04d.png", frame))
+	cmd := exec.CommandContext(ctx, blender, "-b", "--disable-autoexec", project,
+		"-o", output, "-F", "PNG", "-f", strconv.Itoa(frame))
+	var logs tail
+	cmd.Stdout, cmd.Stderr = &logs, &logs
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("Blender frame %d: %w\n%s", frame, err, logs.data)
+	}
+	f, err := os.Open(image)
+	if err != nil {
+		return "", fmt.Errorf("Blender did not produce frame %d: %w\n%s", frame, err, logs.data)
+	}
+	defer f.Close()
+	if _, err := png.DecodeConfig(f); err != nil {
+		return "", fmt.Errorf("invalid PNG from Blender: %w", err)
+	}
+	return image, nil
+}
+
+// Keep the useful end of Blender's console log without accumulating megabytes.
+type tail struct{ data []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.data = append(t.data, p...)
+	if len(t.data) > 4096 {
+		t.data = append(t.data[:0], t.data[len(t.data)-4096:]...)
+	}
+	return len(p), nil
+}
+
+func serve(ctx context.Context, blender string, r *bufio.Reader, w io.Writer) error {
+	build, err := version(ctx, blender)
+	if err != nil {
+		return err
+	}
+	if err := writeHeader(w, header{Version: build}); err != nil {
+		return err
+	}
+	projectHeader, err := readHeader(r)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "flock-worker-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	project := filepath.Join(dir, "project.blend")
+	if err := receive(r, project, projectHeader, maxProject); err != nil {
+		return err
+	}
+	if err := writeHeader(w, header{Version: build}); err != nil {
+		return err
+	}
+	for {
+		request, err := readHeader(r)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rendered, err := renderFrame(ctx, blender, project, dir, request.Frame)
+		if err == nil {
+			var size int64
+			var digest string
+			size, digest, err = inspect(rendered)
+			if err == nil && size <= maxFrame {
+				if err := writeHeader(w, header{Frame: request.Frame, Size: size, Digest: digest}); err != nil {
+					return err
+				}
+				if err := send(w, rendered, size); err != nil {
+					return err
+				}
+				_ = os.Remove(rendered)
+				continue
+			}
+			if err == nil {
+				err = errors.New("render exceeds the frame size limit")
+			}
+		}
+		if err := writeHeader(w, header{Frame: request.Frame, Error: err.Error()}); err != nil {
+			return err
+		}
+	}
+}
+
+type worker struct {
+	name string
+	in   io.WriteCloser
+	out  *bufio.Reader
+	cmd  *exec.Cmd
+}
+
+var sshTarget = regexp.MustCompile(`^([A-Za-z0-9_.-]+@)?[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+func connect(ctx context.Context, name, blender, project string, expected header) (*worker, error) {
+	var cmd *exec.Cmd
+	if strings.HasPrefix(name, "local#") {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		cmd = exec.CommandContext(ctx, exe, "worker", "--blender", blender)
+	} else {
+		if !sshTarget.MatchString(name) {
+			return nil, fmt.Errorf("invalid SSH host: %s", name)
+		}
+		cmd = exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+			"-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+			"--", name, "flock-render worker")
+	}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	w := &worker{name: name, in: in, out: bufio.NewReaderSize(out, 32<<10), cmd: cmd}
+	if err := w.prepare(project, expected); err != nil {
+		_ = w.cmd.Process.Kill()
+		w.close()
+		return nil, err
+	}
+	return w, nil
+}
+
+func (w *worker) close() {
+	_ = w.in.Close()
+	_ = w.cmd.Wait()
+}
+
+func (w *worker) prepare(project string, expected header) error {
+	hello, err := readHeader(w.out)
+	if err != nil {
+		return err
+	}
+	if hello.Version != expected.Version {
+		return fmt.Errorf("version mismatch: %s, wanted %s", hello.Version, expected.Version)
+	}
+	if err := writeHeader(w.in, expected); err != nil {
+		return err
+	}
+	if err := send(w.in, project, expected.Size); err != nil {
+		return err
+	}
+	ack, err := readHeader(w.out)
+	if err == nil && ack.Version != expected.Version {
+		err = errors.New("worker did not acknowledge the project")
+	}
+	return err
+}
+
+func (w *worker) frame(frame int, output string) error {
+	if err := writeHeader(w.in, header{Frame: frame}); err != nil {
+		return err
+	}
+	reply, err := readHeader(w.out)
+	if err != nil {
+		return err
+	}
+	if reply.Frame != frame {
+		return errors.New("worker replied with a different frame number")
+	}
+	if reply.Error != "" {
+		return errors.New(reply.Error)
+	}
+	f, err := os.CreateTemp(output, ".flock-frame-*")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	_ = f.Close()
+	_ = os.Remove(path)
+	defer os.Remove(path)
+	if err := receive(w.out, path, reply, maxFrame); err != nil {
+		return err
+	}
+	f, err = os.Open(path)
+	if err != nil {
+		return err
+	}
+	_, err = png.DecodeConfig(f)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	// Link is atomic and never replaces a frame from an earlier render.
+	return os.Link(path, filepath.Join(output, fmt.Sprintf("frame_%04d.png", frame)))
+}
+
+func frameRange(value string) (int, int, error) {
+	a, b, ok := strings.Cut(value, ":")
+	if !ok {
+		b = a
+	}
+	first, firstErr := strconv.Atoi(a)
+	last, lastErr := strconv.Atoi(b)
+	if firstErr != nil || lastErr != nil || first < 1 || last < first || last > 999999 || last-first > 49999 {
+		return 0, 0, errors.New("frames must be N or START:END (up to 50,000 frames)")
+	}
+	return first, last, nil
+}
+
+func pack(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("pack", flag.ContinueOnError)
+	project := flags.String("project", "", "source .blend file")
+	output := flags.String("output", "", "new packed .blend file")
+	binary := flags.String("blender", "", "Blender executable")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if filepath.Ext(*project) != ".blend" || filepath.Ext(*output) != ".blend" {
+		return errors.New("provide --project SOURCE.blend and --output NEW.blend")
+	}
+	if _, err := os.Lstat(*output); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			return fmt.Errorf("output already exists: %s", *output)
+		}
+		return err
+	}
+	blender, err := blenderPath(*binary)
+	if err != nil {
+		return err
+	}
+	parent, err := filepath.Abs(filepath.Dir(*output))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp(parent, ".flock-pack-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	staged := filepath.Join(work, "project.blend")
+	const script = "import bpy,sys; bpy.ops.file.pack_all(); bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1], copy=True)"
+	cmd := exec.CommandContext(ctx, blender, "-b", "--disable-autoexec", *project,
+		"--python-exit-code", "1", "--python-expr", script, "--", staged)
+	var logs tail
+	cmd.Stdout, cmd.Stderr = &logs, &logs
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("Blender could not pack the set: %w\n%s", err, logs.data)
+	}
+	if err := os.Link(staged, *output); err != nil {
+		return fmt.Errorf("could not publish the packed set: %w", err)
+	}
+	fmt.Printf("Packed resources into %s\n", *output)
+	return nil
+}
+
+func render(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("render", flag.ContinueOnError)
+	project := flags.String("project", "", "packed .blend file")
+	output := flags.String("output", "", "output folder")
+	frames := flags.String("frames", "1", "frame number or inclusive range")
+	binary := flags.String("blender", "", "Blender executable")
+	hosts := flags.String("ssh", "", "comma-separated preconfigured SSH hosts")
+	noLocal := flags.Bool("no-local", false, "don't use the coordinator to render")
+	localWorkers := flags.Int("local-workers", 1, "local renderer processes, up to 4")
+	autoPack := flags.Bool("pack", false, "pack Blender resources into a temporary copy before dispatch")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if filepath.Ext(*project) != ".blend" || *output == "" {
+		return errors.New("provide --project FILE.blend and --output DIR")
+	}
+	if *localWorkers < 1 || *localWorkers > 4 {
+		return errors.New("--local-workers must be 1 to 4")
+	}
+	first, last, err := frameRange(*frames)
+	if err != nil {
+		return err
+	}
+	blender, err := blenderPath(*binary)
+	if err != nil {
+		return err
+	}
+	if *autoPack {
+		dir, err := os.MkdirTemp("", "flock-dispatch-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		packed := filepath.Join(dir, "packed.blend")
+		if err := pack(ctx, []string{"--blender", blender, "--project", *project, "--output", packed}); err != nil {
+			return err
+		}
+		*project = packed
+	}
+	build, err := version(ctx, blender)
+	if err != nil {
+		return err
+	}
+	size, digest, err := inspect(*project)
+	if err != nil {
+		return err
+	}
+	if size <= 0 || size > maxProject {
+		return errors.New("invalid project size")
+	}
+	if err := os.MkdirAll(*output, 0755); err != nil {
+		return err
+	}
+	queue := make([]int, 0, last-first+1)
+	for frame := first; frame <= last; frame++ {
+		dest := filepath.Join(*output, fmt.Sprintf("frame_%04d.png", frame))
+		if _, err := os.Lstat(dest); err == nil {
+			return fmt.Errorf("output already exists: %s", dest)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		queue = append(queue, frame)
+	}
+	var names []string
+	if !*noLocal {
+		for i := 1; i <= *localWorkers; i++ {
+			names = append(names, fmt.Sprintf("local#%d", i))
+		}
+	}
+	for _, name := range strings.Split(*hosts, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			if !sshTarget.MatchString(name) {
+				return fmt.Errorf("invalid SSH host: %s", name)
+			}
+			names = append(names, name)
+		}
+	}
+	var active []*worker
+	for _, name := range names {
+		node, err := connect(ctx, name, blender, *project, header{Version: build, Size: size, Digest: digest})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s unavailable: %v\n", name, err)
+			continue
+		}
+		active = append(active, node)
+		defer node.close()
+	}
+	type result struct {
+		worker *worker
+		frame  int
+		err    error
+	}
+	results := make(chan result, len(active))
+	running := 0
+	dispatched := func() {
+		for len(active) > 0 && len(queue) > 0 {
+			node, frame := active[0], queue[0]
+			active, queue = active[1:], queue[1:]
+			running++
+			go func() { results <- result{node, frame, node.frame(frame, *output)} }()
+		}
+	}
+	dispatched()
+	for running > 0 {
+		reply := <-results
+		running--
+		if reply.err != nil {
+			fmt.Fprintf(os.Stderr, "%s failed frame %d: %v\n", reply.worker.name, reply.frame, reply.err)
+			queue = append(queue, reply.frame)
+		} else {
+			active = append(active, reply.worker)
+			fmt.Printf("Frame %d saved from %s\n", reply.frame, reply.worker.name)
+		}
+		dispatched()
+	}
+	if len(queue) != 0 {
+		return fmt.Errorf("%d frame(s) remain unfinished; finished frames were kept", len(queue))
+	}
+	return nil
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("use flock-render render --project FILE.blend --output DIR --frames 1:5")
+	}
+	switch args[0] {
+	case "pack":
+		return pack(ctx, args[1:])
+	case "render":
+		return render(ctx, args[1:])
+	case "worker":
+		flags := flag.NewFlagSet("worker", flag.ContinueOnError)
+		binary := flags.String("blender", "", "Blender executable")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		blender, err := blenderPath(*binary)
+		if err != nil {
+			return err
+		}
+		return serve(ctx, blender, bufio.NewReaderSize(os.Stdin, 16<<10), os.Stdout)
+	case "version":
+		fmt.Println("Flock render prototype 0.1.0")
+		return nil
+	default:
+		return fmt.Errorf("unknown command: %s", args[0])
+	}
+}
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

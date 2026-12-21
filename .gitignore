@@ -1,0 +1,5 @@
+dist/
+*.blend1
+*.exe
+flock-render
+.DS_Store
