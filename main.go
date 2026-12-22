@@ -18,10 +18,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const maxProject = 32 << 30
 const maxFrame = 1 << 30
+const defaultFrameTimeout = 2 * time.Hour
+const longestFrameTimeout = 24 * time.Hour
 
 type renderIdentity struct {
 	Source  string `json:"source_sha256"`
@@ -91,11 +94,12 @@ func completePNG(path string) error {
 }
 
 type header struct {
-	Version string `json:"version,omitempty"`
-	Frame   int    `json:"frame,omitempty"`
-	Size    int64  `json:"size,omitempty"`
-	Digest  string `json:"sha256,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Frame          int    `json:"frame,omitempty"`
+	Size           int64  `json:"size,omitempty"`
+	Digest         string `json:"sha256,omitempty"`
+	Error          string `json:"error,omitempty"`
+	TimeoutSeconds int64  `json:"timeout_seconds,omitempty"`
 }
 
 func writeHeader(w io.Writer, h header) error { return json.NewEncoder(w).Encode(h) }
@@ -184,6 +188,9 @@ func renderFrame(ctx context.Context, blender, project, work string, frame int) 
 	var logs tail
 	cmd.Stdout, cmd.Stderr = &logs, &logs
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("Blender frame %d exceeded its frame timeout", frame)
+		}
 		return "", fmt.Errorf("Blender frame %d: %w\n%s", frame, err, logs.data)
 	}
 	if err := completePNG(image); err != nil {
@@ -235,7 +242,19 @@ func serve(ctx context.Context, blender string, r *bufio.Reader, w io.Writer) er
 		if err != nil {
 			return err
 		}
-		rendered, err := renderFrame(ctx, blender, project, dir, request.Frame)
+		timeout := defaultFrameTimeout
+		if request.TimeoutSeconds != 0 {
+			if request.TimeoutSeconds < 1 || request.TimeoutSeconds > int64(longestFrameTimeout/time.Second) {
+				if err := writeHeader(w, header{Frame: request.Frame, Error: "frame timeout must be between 1 second and 24 hours"}); err != nil {
+					return err
+				}
+				continue
+			}
+			timeout = time.Duration(request.TimeoutSeconds) * time.Second
+		}
+		frameContext, cancel := context.WithTimeout(ctx, timeout)
+		rendered, err := renderFrame(frameContext, blender, project, dir, request.Frame)
+		cancel()
 		if err == nil {
 			var size int64
 			var digest string
@@ -332,8 +351,8 @@ func (w *worker) prepare(project string, expected header) error {
 	return err
 }
 
-func (w *worker) frame(frame int, output string) error {
-	if err := writeHeader(w.in, header{Frame: frame}); err != nil {
+func (w *worker) frame(frame int, output string, timeout time.Duration) error {
+	if err := writeHeader(w.in, header{Frame: frame, TimeoutSeconds: int64(timeout / time.Second)}); err != nil {
 		return err
 	}
 	reply, err := readHeader(w.out)
@@ -437,6 +456,7 @@ func render(ctx context.Context, args []string) error {
 	localWorkers := flags.Int("local-workers", 1, "local renderer processes, up to 4")
 	autoPack := flags.Bool("pack", false, "pack Blender resources into a temporary copy before dispatch")
 	resume := flags.Bool("resume", false, "skip completed frames from the same render")
+	frameTimeout := flags.Duration("frame-timeout", defaultFrameTimeout, "maximum Blender runtime per frame on a worker")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -445,6 +465,9 @@ func render(ctx context.Context, args []string) error {
 	}
 	if *localWorkers < 1 || *localWorkers > 4 {
 		return errors.New("--local-workers must be 1 to 4")
+	}
+	if *frameTimeout < time.Second || *frameTimeout > longestFrameTimeout || *frameTimeout%time.Second != 0 {
+		return errors.New("--frame-timeout must be a whole number of seconds between 1s and 24h")
 	}
 	first, last, err := frameRange(*frames)
 	if err != nil {
@@ -554,7 +577,7 @@ func render(ctx context.Context, args []string) error {
 			node, frame := active[0], queue[0]
 			active, queue = active[1:], queue[1:]
 			running++
-			go func() { results <- result{node, frame, node.frame(frame, *output)} }()
+			go func() { results <- result{node, frame, node.frame(frame, *output, *frameTimeout)} }()
 		}
 	}
 	dispatched()
@@ -597,7 +620,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		return serve(ctx, blender, bufio.NewReaderSize(os.Stdin, 16<<10), os.Stdout)
 	case "version":
-		fmt.Println("Flock render prototype 0.1.0")
+		fmt.Println("Flock render preview 0.1.1")
 		return nil
 	default:
 		return fmt.Errorf("unknown command: %s", args[0])

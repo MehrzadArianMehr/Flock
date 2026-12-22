@@ -29,6 +29,8 @@ Each connected worker receives the packed set once per run. Frames are assigned 
 
 To resume an interrupted job, rerun the same render command with `--resume`. Flock checks the output directory's job manifest against the scene, Blender version, frame range, and packing mode, then skips valid finished frames. It stops if a frame is incomplete or the directory belongs to a different job.
 
+Workers stop a stuck Blender frame after two hours by default. Pass `--frame-timeout 45m` or another whole-second duration to change the limit. Use an updated worker build for this setting to take effect.
+
 ### Current scope
 
 - CLI and Blender add-on, PNG sequences, existing SSH identities and explicit hosts.
