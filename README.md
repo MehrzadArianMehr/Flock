@@ -12,6 +12,8 @@ dist/flock-render pack --project scene.blend --output packed.blend
 dist/flock-render render --project packed.blend --output renders --frames 1:24
 ```
 
+`scripts/build.sh` builds every version at once on a Mac: one Mac binary for Intel and Apple Silicon, and Windows executables for x64 and ARM.
+
 On Windows set `FLOCK_BLENDER` to the Blender executable if it is not on `PATH`, or pass `--blender`. The coordinator and workers require the same Blender version. `--local-workers 2` uses two processes on the same device; the default is one to avoid memory pressure.
 
 For a one-click workflow, install `blender/flock_render.py` from **Preferences → Add-ons → Install from Disk**, enable it, and set the Flock executable in the add-on preferences. Open **Output Properties → Flock → Render with Flock** after saving. The add-on makes a temporary packed copy, submits the scene's frame range, and writes frames and a job log into `Flock Renders` beside the set.
