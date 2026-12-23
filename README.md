@@ -1,6 +1,6 @@
 # Flock render prototype
 
-<img src="Resources/Flock.svg" width="128" alt="Three glass birds in formation">
+<img src="Resources/Flock.png" width="128" alt="Three crystal birds flying on a deep blue tile">
 
 A first working Blender frame scheduler for macOS and Windows workers. It can make a separate packed copy of a trusted project using Blender’s **Pack Resources** operation. This prototype does not collect external caches, fonts, or linked dependencies that Blender cannot pack.
 
