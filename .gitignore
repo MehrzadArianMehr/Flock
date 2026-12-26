@@ -1,6 +1,7 @@
 dist/
+.build/
 __pycache__/
 *.blend1
 *.exe
-flock-render
+/flock-render
 .DS_Store

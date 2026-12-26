@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Render with Flock",
     "author": "Flock",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (4, 2, 0),
     "location": "Properties > Output > Flock",
     "category": "Render",
@@ -19,6 +19,13 @@ from bpy.props import BoolProperty, StringProperty
 _job = None
 _state = "Ready"
 _log = None
+
+
+def _find_flock():
+    """The flock-render on the PATH, or the one inside Flock for Mac."""
+    found = shutil.which("flock-render")
+    places = [folder / "Flock.app/Contents/MacOS/flock-render" for folder in (pathlib.Path("/Applications"), pathlib.Path.home() / "Applications")]
+    return found or next((str(place) for place in places if place.is_file()), None)
 
 
 def _poll_job():
@@ -68,21 +75,23 @@ class FLOCK_OT_Render(bpy.types.Operator):
             return {"CANCELLED"}
         addon = context.preferences.addons.get(FlockPreferences.bl_idname)
         prefs = addon.preferences if addon else None
-        executable = bpy.path.abspath(prefs.executable) if prefs and prefs.executable else shutil.which("flock-render")
+        executable = bpy.path.abspath(prefs.executable) if prefs and prefs.executable else _find_flock()
         if not executable:
             self.report({"ERROR"}, "Set the Flock CLI path in add-on preferences.")
             return {"CANCELLED"}
         scene = context.scene
-        if scene.frame_start < 1 or scene.frame_step != 1:
-            self.report({"ERROR"}, "This prototype requires positive frame numbers and a step of 1.")
+        if scene.frame_start < 0 or scene.frame_step != 1:
+            self.report({"ERROR"}, "Flock needs a frame range from 0 or later, with a step of 1.")
             return {"CANCELLED"}
 
         project = pathlib.Path(bpy.data.filepath)
-        output = project.parent / "Flock Renders"
+        output = project.parent / "Flock Renders" / project.stem
         command = [
             executable, "render", "--pack", "--blender", bpy.app.binary_path,
             "--project", str(project), "--output", str(output),
             "--frames", f"{scene.frame_start}:{scene.frame_end}",
+            # Goes on where an earlier render stopped; changes nothing in a new folder.
+            "--resume",
         ]
         if prefs and prefs.hosts.strip():
             command += ["--ssh", prefs.hosts.strip()]
@@ -90,8 +99,8 @@ class FLOCK_OT_Render(bpy.types.Operator):
             command.append("--no-local")
 
         try:
-            output.mkdir(exist_ok=True)
-            with tempfile.NamedTemporaryFile(prefix="flock-", suffix=".log", dir=output, delete=False) as log:
+            output.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(prefix="flock-", suffix=".log", dir=output.parent, delete=False) as log:
                 _log = log.name
                 _job = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         except OSError as error:

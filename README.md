@@ -1,40 +1,110 @@
-# Flock render prototype
+# Flock
 
 <img src="Resources/Flock.png" width="128" alt="Three crystal birds flying on a deep blue tile">
 
-A first working Blender frame scheduler for macOS and Windows workers. It can make a separate packed copy of a trusted project using Blender’s **Pack Resources** operation. This prototype does not collect external caches, fonts, or linked dependencies that Blender cannot pack.
+Renders the frames of your projects on this Mac and your other computers, and goes on where it stopped.
 
-## Render on this Mac
+For macOS 15 or later, on Intel and Apple Silicon. The `flock-render` command also runs on Windows.
 
-```bash
-go build -o dist/flock-render .
-dist/flock-render pack --project scene.blend --output packed.blend
-dist/flock-render render --project packed.blend --output renders --frames 1:24
+<img src="Resources/Screenshot.png" width="820" alt="Flock rendering a Blender project: how far it is, who is working, and a picture of every finished frame">
+
+## What it does
+
+- **Works with your renderer.** Drop a project on Flock and it picks the right one. For many projects it fills in the frames too.
+- **Shares the frames.** Each computer gets new frames as soon as it is free.
+- **Goes on where it stopped.** Finished frames are checked and kept. Stop, quit or lose power, then choose **Go On**.
+- **Deals with trouble.** A failed group is tried again frame by frame. A computer that fails three times in a row is left out.
+- **Never overwrites.** Each render gets its own folder beside the project.
+- **Shows every frame.** Its picture appears as soon as it is saved.
+
+## Renderers
+
+| Renderer | Files | Tested with |
+|---|---|---|
+| Blender | `.blend` | Blender 4.5 |
+| After Effects | `.aep` `.aepx` | a stand-in |
+| Cinema 4D | `.c4d` | a stand-in |
+| Maya, with any renderer installed in it | `.ma` `.mb` | a stand-in |
+| 3ds Max, on Windows only | `.max` | a stand-in |
+| Houdini | `.hip` `.hipnc` `.hiplc` | a stand-in |
+| Karma and other Hydra renderers | `.usd` `.usda` `.usdc` `.usdz` | a stand-in |
+| Nuke | `.nk` `.nknc` | a stand-in |
+| Natron | `.ntp` | a stand-in |
+| V-Ray Standalone | `.vrscene` | a stand-in |
+| Arnold, Redshift | `.ass`, `.rs`, one file per frame | a stand-in |
+| Mitsuba, LuxCore | `.xml`, `.cfg`, one file per frame | a stand-in |
+| POV-Ray | `.pov` | a stand-in |
+| Fusion Studio | `.comp`, saves where its Savers say | a stand-in |
+| Unreal Engine | `.uproject`, saves where its queue says | a stand-in |
+
+"A stand-in" means that Flock's commands follow the maker's documentation and were tested with a small program in the renderer's place, not with the renderer itself. If one doesn't work for you, please open an issue.
+
+Premiere Pro and Media Encoder are missing because they can't render from a command line.
+
+### Add your own
+
+Any renderer with a command line can join. Choose **Renderers › Edit List** and describe it:
+
+```json
+[
+  {
+    "id": "my-renderer",
+    "name": "My Renderer",
+    "files": ["myscene"],
+    "kind": "range",
+    "formats": ["png", "exr"],
+    "command": ["my-renderer"],
+    "args": [["--scene", "{project}", "--from", "{first}", "--to", "{last}", "--out", "{stem}%04d.{ext}"]]
+  }
+]
 ```
 
-`scripts/build.sh` builds every version at once on a Mac: one Mac binary for Intel and Apple Silicon, and Windows executables for x64 and ARM.
+`kind` is `range` for scenes that hold many frames, `still` for one file per frame, and `project` for projects that decide themselves where to save. On other computers, put the same `renderers.json` in Flock's settings folder.
 
-On Windows set `FLOCK_BLENDER` to the Blender executable if it is not on `PATH`, or pass `--blender`. The coordinator and workers require the same Blender version. `--local-workers 2` uses two processes on the same device; the default is one to avoid memory pressure.
+## Start
 
-For a one-click workflow, install `blender/flock_render.py` from **Preferences → Add-ons → Install from Disk**, enable it, and set the Flock executable in the add-on preferences. Open **Output Properties → Flock → Render with Flock** after saving. The add-on makes a temporary packed copy, submits the scene's frame range, and writes frames and a job log into `Flock Renders` beside the set.
+1. Build Flock as described below, or download it from [Releases](https://github.com/MehrzadArianMehr/Flock/releases).
+2. Drop a project on its window.
+3. Check the frames and choose **Render**.
 
-## Use your own SSH-configured workers
+The first time you open it, macOS may block it because it isn't notarized by Apple. Then choose **System Settings › Privacy & Security › Open Anyway**.
 
-Install the appropriate binary on each device as `flock-render` (`flock-render.exe` on Windows) on that user's `PATH`. Set up ordinary OpenSSH access first and verify the host keys through your usual SSH setup. SSH uses the existing account and pinned known hosts: Flock launches no network listener.
+## More computers
+
+Flock reaches other computers through SSH. Each one needs:
+
+- SSH access with a key and no password, from an address you have connected to before
+- the same version of the renderer
+- `flock-render`, or `flock-render.exe` on Windows, on the `PATH`
+
+Add it under **Computers** and choose **Ask** to see whether it is ready. Flock sends a packed copy of a Blender project. For other apps it sends the project file, or its whole folder if you choose so. Files outside that folder must be on the other computer already.
+
+Projects can contain scripts, and renderers run them. Only render projects you trust. Blender's automatic scripts are off.
+
+## In Blender
+
+Install `blender/flock_render.py` with **Preferences › Add-ons › Install from Disk**. Then choose **Output Properties › Flock › Render with Flock**.
+
+## Command line
 
 ```bash
-dist/flock-render render --project packed.blend --output renders --frames 1:24 \
-  --ssh gpu-pc,mac-mini --no-local
+flock-render render --project scene.blend --output renders --frames 1:240
+flock-render render --project shot.aep --output renders --frames 0:99 --set comp="Main" --ssh render-pc,mac-mini
 ```
 
-Each connected worker receives the packed set once per run. Frames are assigned as workers become available; an errored worker is dropped and its frame is rescheduled if another worker is still available. Completed PNGs are checked and published atomically without replacing existing frames. Blender auto-run scripts are disabled. Workers are **not OS-sandboxed** in this prototype: only render scenes from yourself or another trusted author under an ordinary user account.
+Add `--resume` to go on with a render. `flock-render renderers` lists the renderers and their settings, `flock-render info` shows what a project holds, and `flock-render check` asks a computer whether it is ready.
 
-To resume an interrupted job, rerun the same render command with `--resume`. Flock checks the output directory's job manifest against the scene, Blender version, frame range, and packing mode, then skips valid finished frames. It stops if a frame is incomplete or the directory belongs to a different job.
+## Build
 
-Workers stop a stuck Blender frame after two hours by default. Pass `--frame-timeout 45m` or another whole-second duration to change the limit. Use an updated worker build for this setting to take effect.
+You need Go 1.23 and the Command Line Tools for Xcode 16.
 
-### Current scope
+```bash
+scripts/build-app.sh     # dist/Flock.app
+scripts/build.sh         # flock-render for macOS and Windows
+```
 
-- CLI and Blender add-on, PNG sequences, existing SSH identities and explicit hosts.
-- No discovery, six-digit pairing, mTLS service, asset cache across jobs or standalone GUI.
-- A two-frame Blender render split across a local worker and an actual loopback OpenSSH worker was verified on macOS. The Windows binary is cross-compiled; a render across two physical machines has not been verified.
+Tests: `go test ./...` and `swift run --package-path mac flock-check`.
+
+## Not tested yet
+
+A render shared by two separate computers, and running on Windows or on a Mac with Apple Silicon. Two workers on one Mac, one of them through a local stand-in for SSH, were tested.
