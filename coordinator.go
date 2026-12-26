@@ -177,7 +177,8 @@ type worker struct {
 	cmd      *exec.Cmd
 	log      tail
 	failures int
-	size     int // frames for its next launch
+	size     int     // frames for its next launch
+	span     float64 // seconds between the first and last frame of the last one
 }
 
 var sshTarget = regexp.MustCompile(`^([A-Za-z0-9_.-]+@)?[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -303,6 +304,7 @@ func (w *worker) render(c chunk, output string, limit time.Duration) ([]record, 
 			return nil, rendererError{errors.New(m.Error)}
 		}
 		if m.Done {
+			w.span = m.Span
 			break
 		}
 		name := filepath.FromSlash(m.Name)
@@ -659,9 +661,10 @@ func countFrames(queue []chunk) (n int) {
 	return n
 }
 
-// launchTime is how long a launch should take, so that starting the renderer
-// costs little and a stop loses little.
-const launchTime = 30.0
+// A launch should render for at least launchTime seconds, and for startTimes as
+// long as the renderer needs to start. A renderer that takes minutes to open
+// must not be opened for every frame. Longer launches lose more when stopped.
+const launchTime, startTimes = 30.0, 4.0
 
 // share cuts the first frames off a run for one worker. Near the end it leaves
 // some for the others, so that all of them finish at about the same time.
@@ -678,8 +681,23 @@ func (w *worker) share(c chunk, left, workers int) (mine, rest chunk) {
 
 // learn sets the size of the next launch from how long this one took.
 func (w *worker) learn(frames int, seconds float64) {
-	if w.size > 0 {
-		fit := int(launchTime * float64(frames) / max(seconds, 0.001))
+	switch {
+	case w.size == 0 || frames == 1 && w.size > 1:
+		// The size is fixed, or this was a leftover frame.
+	case frames == 1:
+		// One frame doesn't tell whether starting or rendering took the time.
+		if seconds <= launchTime {
+			w.size = 4
+		} else if seconds <= 20*launchTime {
+			w.size = 2
+		}
+	default:
+		each := seconds / float64(frames)
+		if w.span > 0 {
+			each = min(each, w.span/float64(frames-1))
+		}
+		start := seconds - each*float64(frames)
+		fit := int(max(launchTime, startTimes*start) / max(each, 0.001))
 		w.size = max(1, min(fit, frames*4, 100))
 	}
 }

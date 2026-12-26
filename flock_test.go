@@ -129,6 +129,9 @@ func each(project string, first, last int, name func(int) string) int {
 			return 5
 		}
 		if strings.Contains(string(text), "sleeps") {
+			// After Effects leaves its render engine without a parent, in a
+			// group of its own.
+			_ = exec.Command("perl", "-e", "use POSIX; exit if fork; setsid; close STDOUT; close STDERR; sleep 47", "47.5-apart", name(frame)).Run()
 			child := exec.Command("sleep", "47.5")
 			_ = child.Run()
 		}
@@ -527,7 +530,7 @@ func TestStoppingLeavesNothingRunning(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		running := func() bool { return exec.Command("pgrep", "-f", "^sleep 47.5$").Run() == nil }
+		running := func() bool { return exec.Command("pgrep", "-f", "^sleep 47.5$|^[^ ]*perl[^ ]* .*47.5-apart").Run() == nil }
 		wait := func(want bool) {
 			t.Helper()
 			for i := 0; i < 100 && running() != want; i++ {
@@ -684,6 +687,17 @@ func TestLaunchesFitTheirWorker(t *testing.T) {
 	if mine, rest = w.share(chunk{first: 7, last: 7}, 1, 1); mine.frames() != 1 || rest.frames() != 0 {
 		t.Fatalf("one frame stays one: %v and %v", mine, rest)
 	}
+	// After Effects on a Mac with many fonts: 225 seconds, nearly all of them
+	// before the first frame.
+	w.span = 1
+	w.learn(6, 225)
+	if w.size != 24 {
+		t.Fatalf("a slow start calls for more frames, not %d", w.size)
+	}
+	if w.learn(1, 220); w.size != 24 {
+		t.Fatalf("a leftover frame changed the size to %d", w.size)
+	}
+	w.span = 3700
 	w.learn(15, 4000)
 	if w.size != 1 {
 		t.Fatalf("slow frames go one by one, not %d", w.size)

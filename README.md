@@ -22,7 +22,7 @@ For macOS 15 or later, on Intel and Apple Silicon. The `flock-render` command al
 | Renderer | Files | Tested with |
 |---|---|---|
 | Blender | `.blend` | Blender 4.5 |
-| After Effects | `.aep` `.aepx` | a stand-in |
+| After Effects | `.aep` `.aepx` | After Effects 2024 |
 | Cinema 4D | `.c4d` | a stand-in |
 | Maya, with any renderer installed in it | `.ma` `.mb` | a stand-in |
 | 3ds Max, on Windows only | `.max` | a stand-in |

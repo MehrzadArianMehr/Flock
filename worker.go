@@ -18,6 +18,7 @@ const flockVersion = "0.2.0"
 const defaultFrameTimeout = 2 * time.Hour
 const longestFrameTimeout = 24 * time.Hour
 const maxChunk = 1000
+const workPrefix = "flock-worker-"
 
 // A message is one line of JSON between the computer that hands out frames
 // and one that renders them. A payload of Size bytes may follow it.
@@ -45,6 +46,8 @@ type message struct {
 	Size   int64  `json:"size,omitempty"`
 	Digest string `json:"sha256,omitempty"`
 	Done   bool   `json:"done,omitempty"`
+	// Seconds from the first saved frame to the last.
+	Span float64 `json:"span,omitempty"`
 }
 
 func write(w io.Writer, m message) error { return json.NewEncoder(w).Encode(m) }
@@ -215,7 +218,7 @@ func serve(ctx context.Context, program string, local bool, r *bufio.Reader, w i
 	if task.Format, err = kind.format(task.Format); err != nil {
 		return refuse(err)
 	}
-	work, err := os.MkdirTemp("", "flock-worker-*")
+	work, err := os.MkdirTemp("", workPrefix+"*")
 	if err != nil {
 		return refuse(err)
 	}
@@ -291,6 +294,7 @@ func (j job) answer(ctx context.Context, work string, m message, w io.Writer) er
 	if err != nil {
 		return write(w, message{Error: err.Error()})
 	}
+	span := timespan(pictures)
 	for _, p := range pictures {
 		size, digest, err := inspect(p.path)
 		if err == nil && size > maxPicture {
@@ -306,5 +310,25 @@ func (j job) answer(ctx context.Context, work string, m message, w io.Writer) er
 			return err
 		}
 	}
-	return write(w, message{Done: true})
+	return write(w, message{Done: true, Span: span})
+}
+
+// timespan is how long the renderer took from the first saved picture to the
+// last. The time before that went mostly into starting up.
+func timespan(pictures []picture) float64 {
+	var first, last time.Time
+	for _, p := range pictures {
+		info, err := os.Stat(p.path)
+		if err != nil {
+			return 0
+		}
+		at := info.ModTime()
+		if first.IsZero() || at.Before(first) {
+			first = at
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
+	return last.Sub(first).Seconds()
 }
