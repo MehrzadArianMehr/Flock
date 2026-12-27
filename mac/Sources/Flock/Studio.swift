@@ -1,7 +1,7 @@
 import FlockCore
 import SwiftUI
 
-enum Page: Hashable { case new, job(UUID), renderers, computers }
+enum Page: Hashable { case new, job(UUID), renderers, computers, settings }
 
 /// Another computer, under the name SSH knows it by.
 struct Host: Codable, Identifiable, Hashable {

@@ -16,6 +16,7 @@ struct MainWindow: View {
                 case .job(let id): if let job = studio.job(id) { JobPage(job: job).id(id) }
                 case .renderers: RenderersPage()
                 case .computers: ComputersPage()
+                case .settings: SettingsPage()
                 }
             }
             .frame(minWidth: 620)
@@ -44,6 +45,7 @@ struct Sidebar: View {
             row(.new, "New Render", "plus.circle.fill", Look.mint)
             row(.renderers, "Renderers", "cube.transparent.fill", Color(red: 0.55, green: 0.74, blue: 1))
             row(.computers, "Computers", "desktopcomputer", Color(red: 1, green: 0.62, blue: 0.70))
+            row(.settings, "Settings", "gearshape.fill", Color(red: 0.85, green: 0.86, blue: 0.92))
             if !studio.jobs.isEmpty {
                 Section {
                     ForEach(studio.jobs) { job in

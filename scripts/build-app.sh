@@ -37,6 +37,8 @@ cp mac/Resources/Info.plist "$app/Contents/"
 cp -R mac/Resources/Art "$app/Contents/Resources/Art"
 cp blender/flock_render.py "$app/Contents/Resources/"
 lipo -create "${apps[@]}" -output "$app/Contents/MacOS/$name"
+# The symbols name every folder of the Mac it was built on.
+strip -S -x "$app/Contents/MacOS/$name" 2>/dev/null
 lipo -create "${tools[@]}" -output "$app/Contents/MacOS/flock-render"
 codesign --force --sign - "$app/Contents/MacOS/flock-render"
 codesign --force --sign - "$app"

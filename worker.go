@@ -14,7 +14,7 @@ import (
 )
 
 const protocol = 2
-const flockVersion = "0.2.0"
+const flockVersion = "0.2.1"
 const defaultFrameTimeout = 2 * time.Hour
 const longestFrameTimeout = 24 * time.Hour
 const maxChunk = 1000

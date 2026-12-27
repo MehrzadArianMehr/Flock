@@ -313,3 +313,15 @@ struct ComputersPage: View {
         }
     }
 }
+
+// MARK: - Settings
+
+struct SettingsPage: View {
+    var body: some View {
+        ScrollView {
+            Group27(title: "Updates") { UpdateRows() }.padding(Measure.margin)
+        }
+        .pane(Look.paper)
+        .navigationTitle("Settings")
+    }
+}

@@ -10,6 +10,7 @@ func expect(_ condition: Bool, _ what: String) {
     static func main() async throws {
         lines(); events(); arguments(); folders()
         try await engine()
+        try await UpdateCheck().run()
         print("\(passed) passed, \(failed) failed")
         exit(failed == 0 ? 0 : 1)
     }

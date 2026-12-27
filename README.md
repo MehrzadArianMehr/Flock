@@ -67,7 +67,9 @@ Any renderer with a command line can join. Choose **Renderers › Edit List** an
 2. Drop a project on its window.
 3. Check the frames and choose **Render**.
 
-The first time you open it, macOS may block it because it isn't notarized by Apple. Then choose **System Settings › Privacy & Security › Open Anyway**.
+The first time you open it, macOS may block it because it isn't notarized by Apple. Then choose **System Settings › Privacy & Security › Open Anyway**. Updates from inside the app don't ask again.
+
+Flock keeps itself up to date: a few times a day it asks GitHub for a new version, checks the download's checksum and signature, and installs it when nothing renders and you're not using the app. Turn this off, or check by hand, in Settings.
 
 ## More computers
 

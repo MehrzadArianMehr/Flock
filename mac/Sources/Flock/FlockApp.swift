@@ -11,11 +11,12 @@ struct FlockApp: App {
             MainWindow()
                 .environment(studio)
                 .frame(minWidth: 900, minHeight: 600)
-                .onAppear { delegate.studio = studio; studio.start() }
+                .onAppear { delegate.studio = studio; studio.start(); Updater.app.start { [studio] in studio.running != nil } }
                 .onOpenURL { studio.open($0) }
         }
         .defaultSize(width: 1160, height: 780)
         .commands {
+            CommandGroup(after: .appInfo) { Button("Check for Updates…") { Updater.app.check(); studio.page = .settings } }
             CommandGroup(replacing: .newItem) {
                 Button("New Render…") { studio.chooseProject() }.keyboardShortcut("o")
             }
@@ -27,6 +28,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
     @MainActor var studio: Studio?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { studio?.running == nil }
+
+    func applicationWillTerminate(_ notification: Notification) { MainActor.assumeIsolated { Updater.app.quit() } }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let studio, let job = studio.running else { return .terminateNow }
@@ -64,6 +67,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 for (index, job) in studio.jobs.enumerated() { studio.page = .job(job.id); await picture("2-job\(index)", appearance, target) }
                 studio.page = .renderers; await picture("3-renderers", appearance, target)
                 studio.page = .computers; await picture("4-computers", appearance, target)
+                studio.page = .settings; await picture("7-settings", appearance, target)
             }
             if ProcessInfo.processInfo.environment["FLOCK_RUN"] != nil, let job = studio.jobs.first {
                 studio.page = .job(job.id)
