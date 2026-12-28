@@ -110,3 +110,7 @@ Tests: `go test ./...` and `swift run --package-path mac flock-check`.
 ## Not tested yet
 
 A render shared by two separate computers, and running on Windows or on a Mac with Apple Silicon. Two workers on one Mac, one of them through a local stand-in for SSH, were tested.
+
+## License
+
+© 2026 Mehrzad ArianMehr. All rights reserved. You can use the releases and build the source for personal use. Copying, redistributing or reusing the code in another product requires written permission. See [LICENSE](LICENSE).
