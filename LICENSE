@@ -1,0 +1,28 @@
+Flock
+Copyright (c) 2026 Mehrzad ArianMehr. All rights reserved.
+
+The source code, artwork, documentation and other files in this repository are
+the property of the copyright holder. They are published so that you can read
+them and verify how Flock works. Publication does not grant any license except
+the limited rights below.
+
+You may:
+  - download and use the released builds for personal, non-commercial purposes;
+  - read the source code and build it for your own personal use.
+
+You may not, without prior written permission from the copyright holder:
+  - copy, redistribute, publish, sell, rent or sublicense this software, its
+    source code or any substantial part of it;
+  - use any part of the source code, artwork or documentation in another
+    product or service, whether free or commercial;
+  - distribute modified versions or derivative works;
+  - remove or alter any copyright notice.
+
+Contributions submitted to this repository may be used by the copyright holder
+under these terms.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT SHALL
+THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM THE USE OF THE SOFTWARE.
+
+For permission requests, open an issue at https://github.com/MehrzadArianMehr/Flock/issues
