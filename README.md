@@ -1,12 +1,19 @@
-# Flock
+<a href="https://github.com/MehrzadArianMehr/Flock/releases/latest"><img src="docs/readme/hero.png" width="100%" alt="Flock. All your computers. One render."></a>
 
-<img src="Resources/Flock.png" width="128" alt="Three crystal birds flying on a deep blue tile">
+<p align="center">
+  <a href="https://github.com/MehrzadArianMehr/Flock/releases/latest">Download ›</a>&nbsp;&nbsp;&nbsp;&nbsp;<a href="#start">How to start ›</a>
+  <br>
+  <sub>macOS 15 or later · Intel and Apple Silicon · <code>flock-render</code> also runs on Windows</sub>
+</p>
+
+<p align="center">
+  <img src="docs/readme/stat-1.png" width="49%" alt="">
+  <img src="docs/readme/stat-2.png" width="49%" alt="">
+</p>
+
+<br>
 
 Renders the frames of your projects on this Mac and your other computers, and goes on where it stopped.
-
-For macOS 15 or later, on Intel and Apple Silicon. The `flock-render` command also runs on Windows.
-
-<img src="Resources/Screenshot.png" width="820" alt="Flock rendering a Blender project: how far it is, who is working, and a picture of every finished frame">
 
 ## What it does
 
